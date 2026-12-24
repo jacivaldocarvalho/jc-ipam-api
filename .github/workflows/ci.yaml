@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Python Quality and Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Create virtual environment
+        run: python -m venv .venv
+
+      - name: Install pinned dependencies
+        run: |
+          .venv/bin/python -m pip install -r requirements-dev.txt
+          .venv/bin/python -m pip check
+
+      - name: Run quality checks and tests
+        run: make check
+
+      - name: Upload coverage report
+        if: ${{ always() && hashFiles('coverage.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage.json
+          retention-days: 7
+
+      - name: Show test database logs on failure
+        if: failure()
+        run: docker compose -p jc-ipam-test -f compose.test.yaml logs
+
+      - name: Stop test database
+        if: always()
+        run: docker compose -p jc-ipam-test -f compose.test.yaml down
+
+  container:
+    name: Container Build and Smoke Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure environment
+        run: cp .env.example .env
+
+      - name: Validate Compose configuration
+        run: docker compose config --quiet
+
+      - name: Build container image
+        run: docker compose build api
+
+      - name: Start PostgreSQL
+        run: docker compose up -d postgres --wait --wait-timeout 120
+
+      - name: Apply migrations before starting the API
+        run: docker compose run --rm api python -m alembic upgrade head
+
+      - name: Start application API
+        run: docker compose up -d api --wait --wait-timeout 120
+
+      - name: Validate migration drift
+        run: docker compose exec -T api python -m alembic check
+
+      - name: Run HTTP smoke tests
+        run: |
+          curl --retry 5 --retry-all-errors --retry-delay 1 --max-time 10 -fsS \
+            http://127.0.0.1:8001/health
+          curl --retry 5 --retry-all-errors --retry-delay 1 --max-time 10 -fsS \
+            http://127.0.0.1:8001/ready
+          curl --retry 5 --retry-all-errors --retry-delay 1 --max-time 10 -fsS \
+            http://127.0.0.1:8001/api/v1/subnets
+          curl --retry 5 --retry-all-errors --retry-delay 1 --max-time 10 -fsS \
+            http://127.0.0.1:8001/api/v1/ip-addresses
+          curl --retry 5 --retry-all-errors --retry-delay 1 --max-time 10 -fsS -o /dev/null \
+            http://127.0.0.1:8001/docs
+          curl --retry 5 --retry-all-errors --retry-delay 1 --max-time 10 -fsS -o /dev/null \
+            http://127.0.0.1:8001/redoc
+          curl --retry 5 --retry-all-errors --retry-delay 1 --max-time 10 -fsS -o /dev/null \
+            http://127.0.0.1:8001/openapi.json
+
+      - name: Validate container security and dependencies
+        run: |
+          docker compose exec -T api sh -c 'test "$(id -u)" -eq 10001'
+          docker compose exec -T api sh -c \
+            'grep -Eq "^CapEff:[[:space:]]+0000000000000000$" /proc/1/status'
+          docker compose exec -T api sh -c \
+            'grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/1/status'
+          docker compose exec -T api python -m pip check
+
+      - name: Show application logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Remove CI application resources
+        if: always()
+        run: docker compose down --volumes --remove-orphans
