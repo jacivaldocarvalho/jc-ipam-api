@@ -35,7 +35,14 @@ def build_error_response(
         error=ErrorContent(code=code, message=message, details=details or [])
     )
     return JSONResponse(
-        status_code=status_code, content=body.model_dump(mode="json"), headers=headers
+        status_code=status_code,
+        content=body.model_dump(mode="json"),
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "SAMEORIGIN",
+            "Referrer-Policy": "no-referrer",
+            **(headers or {}),
+        },
     )
 
 
@@ -77,23 +84,19 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
     )
 
 
-async def unavailable_handler(
-    request: Request, exc: OperationalError
-) -> JSONResponse:  # pragma: no cover
+async def unavailable_handler(request: Request, exc: OperationalError) -> JSONResponse:
     logger.error("Database operation failed: %s", type(exc).__name__)
     return build_error_response(503, "SERVICE_UNAVAILABLE", "Database unavailable")
 
 
 async def database_error_handler(
     request: Request, exc: SQLAlchemyError
-) -> JSONResponse:  # pragma: no cover
+) -> JSONResponse:
     logger.error("Database error: %s", type(exc).__name__)
     return build_error_response(500, "INTERNAL_SERVER_ERROR", "Internal server error")
 
 
-async def unexpected_error_handler(
-    request: Request, exc: Exception
-) -> JSONResponse:  # pragma: no cover
+async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:
     logger.error("Unexpected application error: %s", type(exc).__name__)
     return build_error_response(500, "INTERNAL_SERVER_ERROR", "Internal server error")
 

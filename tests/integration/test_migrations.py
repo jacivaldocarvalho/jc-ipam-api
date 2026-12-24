@@ -93,6 +93,13 @@ def test_duplicate_and_overlapping_values_are_rejected_but_disjoint_networks_wor
                 {"id": str(uuid4()), "subnet_id": subnet_id},
             )
 
+    with engine.begin() as connection:
+        insert_subnet(connection, "10.31.0.0/24")
+    with pytest.raises(IntegrityError) as duplicate_subnet:
+        with engine.begin() as connection:
+            insert_subnet(connection, "10.31.0.0/24")
+    assert duplicate_subnet.value.orig.diag.constraint_name == "uq_subnets_cidr"
+
 
 def test_host_only_check_fk_restrict_and_rollback():
     with engine.connect() as connection:

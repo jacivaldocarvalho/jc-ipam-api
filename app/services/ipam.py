@@ -24,9 +24,7 @@ class _Service:
 
     @staticmethod
     def _constraint(exc: IntegrityError) -> str | None:
-        return getattr(  # pragma: no cover
-            getattr(exc.orig, "diag", None), "constraint_name", None
-        )
+        return getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
 
 
 class SubnetService(_Service):
@@ -35,6 +33,10 @@ class SubnetService(_Service):
         self.repository = SubnetRepository(session)
 
     def create(self, data: SubnetCreate) -> Subnet:
+        if self.repository.get_by_cidr(data.cidr) is not None:
+            raise ConflictError(
+                "Subnet CIDR already exists", code="SUBNET_CIDR_CONFLICT"
+            )
         overlaps = self.repository.find_overlapping(data.cidr)
         if overlaps:
             raise ConflictError(
@@ -45,7 +47,7 @@ class SubnetService(_Service):
             result = self.repository.create(subnet)
             self.session.commit()
             return result
-        except IntegrityError as exc:  # pragma: no cover
+        except IntegrityError as exc:
             self.session.rollback()
             constraint = self._constraint(exc)
             if constraint == "uq_subnets_cidr":
@@ -58,7 +60,7 @@ class SubnetService(_Service):
                     code="SUBNET_CIDR_OVERLAP",
                 ) from exc
             raise
-        except SQLAlchemyError:  # pragma: no cover
+        except SQLAlchemyError:
             self.session.rollback()
             raise
 
@@ -135,7 +137,7 @@ class SubnetService(_Service):
         except (ValidationError, NotFoundError):
             self.session.rollback()
             raise
-        except SQLAlchemyError:  # pragma: no cover
+        except SQLAlchemyError:
             self.session.rollback()
             raise
 
@@ -151,7 +153,7 @@ class SubnetService(_Service):
         except (ConflictError, NotFoundError):
             self.session.rollback()
             raise
-        except SQLAlchemyError:  # pragma: no cover
+        except SQLAlchemyError:
             self.session.rollback()
             raise
 
@@ -182,7 +184,7 @@ class IPAddressService(_Service):
                 )
             try:
                 validate_usable_ip(data.address, ip_network(str(subnet.cidr)))
-            except ValueError as exc:  # pragma: no cover
+            except ValueError as exc:
                 raise ValidationError(
                     "IP address is not usable in the subnet",
                     code="IP_ADDRESS_INVALID",
@@ -193,7 +195,7 @@ class IPAddressService(_Service):
         except (ValidationError, NotFoundError):
             self.session.rollback()
             raise
-        except IntegrityError as exc:  # pragma: no cover
+        except IntegrityError as exc:
             self.session.rollback()
             constraint = self._constraint(exc)
             if constraint == "uq_ip_addresses_address":
@@ -201,7 +203,7 @@ class IPAddressService(_Service):
                     "IP address already exists", code="IP_ADDRESS_CONFLICT"
                 ) from exc
             raise
-        except SQLAlchemyError:  # pragma: no cover
+        except SQLAlchemyError:
             self.session.rollback()
             raise
 
@@ -244,7 +246,7 @@ class IPAddressService(_Service):
         except (ValidationError, NotFoundError):
             self.session.rollback()
             raise
-        except SQLAlchemyError:  # pragma: no cover
+        except SQLAlchemyError:
             self.session.rollback()
             raise
 
@@ -256,6 +258,6 @@ class IPAddressService(_Service):
         except NotFoundError:
             self.session.rollback()
             raise
-        except SQLAlchemyError:  # pragma: no cover
+        except SQLAlchemyError:
             self.session.rollback()
             raise

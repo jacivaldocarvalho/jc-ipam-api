@@ -35,7 +35,10 @@ def test_engine() -> Generator[Engine, None, None]:
             raise RuntimeError("jc_ipam_test is not migrated")
     except Exception as error:
         engine.dispose()
-        pytest.skip(f"jc_ipam_test PostgreSQL is unavailable: {error}")
+        pytest.fail(
+            f"jc_ipam_test PostgreSQL is unavailable or not migrated: {error}",
+            pytrace=False,
+        )
     yield engine
     engine.dispose()
 

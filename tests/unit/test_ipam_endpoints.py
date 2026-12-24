@@ -4,6 +4,7 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app.api.exception_handlers import register_exception_handlers
 from app.api.v1.endpoints import ip_addresses, subnets
@@ -84,3 +85,53 @@ def test_domain_exception_handlers(error, code, detail):
     assert response.json() == {
         "error": {"code": expected_code, "message": detail, "details": []}
     }
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code", "message"),
+    [
+        (
+            OperationalError("SELECT 1", {}, Exception("secret")),
+            503,
+            "SERVICE_UNAVAILABLE",
+            "Database unavailable",
+        ),
+        (
+            SQLAlchemyError("secret SQL"),
+            500,
+            "INTERNAL_SERVER_ERROR",
+            "Internal server error",
+        ),
+        (
+            RuntimeError("secret detail"),
+            500,
+            "INTERNAL_SERVER_ERROR",
+            "Internal server error",
+        ),
+    ],
+)
+def test_exception_handlers_return_sanitized_envelopes(error, status, code, message):
+    application = _app()
+
+    @application.get("/")
+    def failing():
+        raise error
+
+    response = TestClient(application, raise_server_exceptions=False).get("/")
+    assert response.status_code == status
+    assert response.json() == {
+        "error": {"code": code, "message": message, "details": []}
+    }
+    assert "secret" not in response.text
+
+
+def test_request_validation_envelope_is_sanitized():
+    application = _app()
+
+    @application.get("/")
+    def endpoint(value: int):
+        return value
+
+    response = TestClient(application).get("/?value=invalid")
+    assert response.status_code == 422
+    assert response.json()["error"]["details"][0]["message"] == "Invalid request value"

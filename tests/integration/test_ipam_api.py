@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
@@ -128,19 +129,16 @@ def test_http_404_and_422(client, method, path, payload, expected):
 
 def test_duplicate_cidr_overlap_and_rollback(client):
     subnet(client)
-    assert (
-        client.post(
-            f"{TEST_PREFIX}/subnets", json={"name": "same", "cidr": "198.51.100.0/29"}
-        ).status_code
-        == 409
+    duplicate = client.post(
+        f"{TEST_PREFIX}/subnets", json={"name": "same", "cidr": "198.51.100.0/29"}
     )
-    assert (
-        client.post(
-            f"{TEST_PREFIX}/subnets",
-            json={"name": "overlap", "cidr": "198.51.100.0/30"},
-        ).status_code
-        == 409
+    overlap = client.post(
+        f"{TEST_PREFIX}/subnets",
+        json={"name": "overlap", "cidr": "198.51.100.0/30"},
     )
+    assert duplicate.status_code == overlap.status_code == 409
+    assert duplicate.json()["error"]["code"] == "SUBNET_CIDR_CONFLICT"
+    assert overlap.json()["error"]["code"] == "SUBNET_CIDR_OVERLAP"
     assert client.get(f"{TEST_PREFIX}/subnets").json()["total"] == 1
 
 
@@ -183,6 +181,121 @@ def test_concurrent_service_address_creation_allows_one_commit(test_engine):
     with ThreadPoolExecutor(max_workers=2) as executor:
         results = list(executor.map(lambda _: create_address(), range(2)))
     assert sorted(results, key=str) == ["ConflictError", True]
+
+
+def test_concurrent_service_subnet_creation_maps_duplicate_constraint(test_engine):
+    barrier = Barrier(2)
+
+    def create_subnet():
+        from app.schemas import SubnetCreate
+
+        with Session(test_engine) as session:
+            barrier.wait(timeout=5)
+            try:
+                SubnetService(session).create(
+                    SubnetCreate(name="same", cidr="203.0.115.0/29")
+                )
+                session.commit()
+                return "created"
+            except Exception as error:
+                session.rollback()
+                return getattr(error, "code", type(error).__name__)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: create_subnet(), range(2)))
+    assert sorted(results) == ["SUBNET_CIDR_CONFLICT", "created"]
+
+
+def test_concurrent_allocation_and_status_change_are_serialized(test_engine):
+    from app.schemas import IPAddressCreate, SubnetCreate, SubnetUpdate
+
+    with Session(test_engine) as session:
+        subnet = SubnetService(session).create(
+            SubnetCreate(name="status-race", cidr="203.0.116.0/29")
+        )
+        session.commit()
+        subnet_id = subnet.id
+    barrier = Barrier(2)
+
+    def allocate():
+        with Session(test_engine) as session:
+            barrier.wait(timeout=5)
+            try:
+                IPAddressService(session).create(
+                    IPAddressCreate(subnet_id=subnet_id, address="203.0.116.1")
+                )
+                return "allocated"
+            except Exception as error:
+                session.rollback()
+                return type(error).__name__
+
+    def reserve():
+        with Session(test_engine) as session:
+            barrier.wait(timeout=5)
+            try:
+                SubnetService(session).update(
+                    subnet_id, SubnetUpdate(status="reserved")
+                )
+                session.commit()
+                return "reserved"
+            except Exception as error:
+                session.rollback()
+                return type(error).__name__
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(allocate), executor.submit(reserve)]
+        results = [future.result(timeout=5) for future in futures]
+    assert sorted(results) in (
+        ["ValidationError", "allocated"],
+        ["ValidationError", "reserved"],
+        ["allocated", "reserved"],
+    )
+
+
+def test_concurrent_allocation_and_subnet_delete_preserve_referential_integrity(
+    test_engine,
+):
+    from app.schemas import IPAddressCreate, SubnetCreate
+
+    with Session(test_engine) as session:
+        subnet = SubnetService(session).create(
+            SubnetCreate(name="delete-race", cidr="203.0.117.0/29")
+        )
+        session.commit()
+        subnet_id = subnet.id
+    barrier = Barrier(2)
+
+    def allocate():
+        with Session(test_engine) as session:
+            barrier.wait(timeout=5)
+            try:
+                IPAddressService(session).create(
+                    IPAddressCreate(subnet_id=subnet_id, address="203.0.117.1")
+                )
+                return "allocated"
+            except Exception as error:
+                session.rollback()
+                return type(error).__name__
+
+    def delete():
+        with Session(test_engine) as session:
+            barrier.wait(timeout=5)
+            try:
+                SubnetService(session).delete(subnet_id)
+                return "deleted"
+            except Exception as error:
+                session.rollback()
+                return type(error).__name__
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(allocate), executor.submit(delete)]
+        results = [future.result(timeout=5) for future in futures]
+    assert sorted(results) in (
+        ["ConflictError", "allocated"],
+        ["NotFoundError", "allocated"],
+        ["ConflictError", "deleted"],
+        ["NotFoundError", "deleted"],
+    )
 
 
 def test_delete_ip_and_missing_resources_return_204_and_404(client):

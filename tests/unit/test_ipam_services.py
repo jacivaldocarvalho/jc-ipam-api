@@ -2,6 +2,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
@@ -24,6 +25,7 @@ def test_subnet_service_create_update_delete_and_rules(monkeypatch):
         id=uuid4(), name="x", cidr="192.0.2.0/24", status=SubnetStatus.ACTIVE
     )
     service.repository.find_overlapping = Mock(return_value=[])
+    service.repository.get_by_cidr = Mock(return_value=None)
     service.repository.create = Mock(return_value=subnet)
     assert service.create(SubnetCreate(name="x", cidr="192.0.2.0/24")) is subnet
     service.repository.get_by_id = Mock(return_value=subnet)
@@ -162,3 +164,124 @@ def test_ip_service_rejects_allocation_on_reserved_subnet_and_not_found_update()
     service.repository.get_by_id.return_value = None
     with pytest.raises(NotFoundError):
         service.delete(address.id)
+
+
+def _integrity(constraint):
+    original = Mock()
+    original.diag = Mock(constraint_name=constraint)
+    return IntegrityError("statement", {}, original)
+
+
+@pytest.mark.parametrize(
+    "constraint", ["uq_subnets_cidr", "ex_subnets_cidr_no_overlap", "unknown"]
+)
+def test_subnet_create_integrity_constraints_rollback(constraint):
+    session = _session()
+    service = SubnetService(session)
+    service.repository.find_overlapping = Mock(return_value=[])
+    service.repository.get_by_cidr = Mock(return_value=None)
+    service.repository.create = Mock(side_effect=_integrity(constraint))
+    with pytest.raises((ConflictError, IntegrityError)):
+        service.create(SubnetCreate(name="x", cidr="192.0.2.0/24"))
+    session.rollback.assert_called_once()
+
+
+def test_subnet_create_sqlalchemy_error_rollback():
+    session = _session()
+    service = SubnetService(session)
+    service.repository.find_overlapping = Mock(return_value=[])
+    service.repository.get_by_cidr = Mock(return_value=None)
+    service.repository.create = Mock(side_effect=SQLAlchemyError("secret"))
+    with pytest.raises(SQLAlchemyError):
+        service.create(SubnetCreate(name="x", cidr="192.0.2.0/24"))
+    session.rollback.assert_called_once()
+
+
+def test_subnet_create_duplicate_is_distinguished_before_overlap_check():
+    service = SubnetService(_session())
+    existing = Subnet(id=uuid4(), name="existing", cidr="192.0.2.0/24")
+    service.repository.get_by_cidr = Mock(return_value=existing)
+    service.repository.find_overlapping = Mock()
+    with pytest.raises(ConflictError) as error:
+        service.create(SubnetCreate(name="duplicate", cidr="192.0.2.0/24"))
+    assert error.value.code == "SUBNET_CIDR_CONFLICT"
+    service.repository.find_overlapping.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["update", "delete"])
+def test_subnet_write_sqlalchemy_error_rollback(operation):
+    session = _session()
+    service = SubnetService(session)
+    subnet = Subnet(id=uuid4(), name="x", cidr="192.0.2.0/24")
+    service.repository.get_by_id = Mock(return_value=subnet)
+    service.repository.count_ips = Mock(return_value=0)
+    if operation == "update":
+        service.repository.update = Mock(side_effect=SQLAlchemyError("db"))
+
+        def action():
+            return service.update(subnet.id, SubnetUpdate(name="y"))
+    else:
+        service.repository.delete = Mock(side_effect=SQLAlchemyError("db"))
+
+        def action():
+            return service.delete(subnet.id)
+
+    with pytest.raises(SQLAlchemyError):
+        action()
+    session.rollback.assert_called_once()
+
+
+def test_ip_create_value_error_and_known_integrity_rollback():
+    session = _session()
+    service = IPAddressService(session)
+    subnet = Subnet(
+        id=uuid4(), name="x", cidr="192.0.2.0/24", status=SubnetStatus.ACTIVE
+    )
+    service.subnets.get_by_id = Mock(return_value=subnet)
+    with pytest.raises(ValidationError):
+        service.create(IPAddressCreate(subnet_id=subnet.id, address="192.0.2.255"))
+    session.reset_mock()
+    service.repository.create = Mock(side_effect=_integrity("uq_ip_addresses_address"))
+    with pytest.raises(ConflictError):
+        service.create(IPAddressCreate(subnet_id=subnet.id, address="192.0.2.10"))
+    session.rollback.assert_called_once()
+    session.reset_mock()
+    service.repository.create.side_effect = _integrity("unknown_constraint")
+    with pytest.raises(IntegrityError):
+        service.create(IPAddressCreate(subnet_id=subnet.id, address="192.0.2.11"))
+    session.rollback.assert_called_once()
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "delete"])
+def test_ip_sqlalchemy_error_rollback(operation):
+    session = _session()
+    service = IPAddressService(session)
+    subnet = Subnet(
+        id=uuid4(), name="x", cidr="192.0.2.0/24", status=SubnetStatus.ACTIVE
+    )
+    address = IPAddress(id=uuid4(), subnet_id=subnet.id, address="192.0.2.10")
+    service.subnets.get_by_id = Mock(return_value=subnet)
+    service.repository.get_by_id = Mock(return_value=address)
+    if operation == "create":
+        service.repository.create = Mock(side_effect=SQLAlchemyError("db"))
+
+        def action():
+            return service.create(
+                IPAddressCreate(subnet_id=subnet.id, address=address.address)
+            )
+    elif operation == "update":
+        service.repository.update = Mock(side_effect=SQLAlchemyError("db"))
+
+        def action():
+            return service.update(
+                address.id, IPAddressUpdate(status=IPAddressStatus.RESERVED)
+            )
+    else:
+        service.repository.delete = Mock(side_effect=SQLAlchemyError("db"))
+
+        def action():
+            return service.delete(address.id)
+
+    with pytest.raises(SQLAlchemyError):
+        action()
+    session.rollback.assert_called_once()
