@@ -1,14 +1,19 @@
 class DomainError(Exception):
-    pass
+    code = "DOMAIN_ERROR"
+
+    def __init__(self, message: str = "Domain error", *, code: str | None = None):
+        super().__init__(message)
+        if code is not None:
+            self.code = code
 
 
 class NotFoundError(DomainError):
-    pass
+    code = "RESOURCE_NOT_FOUND"
 
 
 class ConflictError(DomainError):
-    pass
+    code = "RESOURCE_CONFLICT"
 
 
 class ValidationError(DomainError):
-    pass
+    code = "IPAM_VALIDATION_ERROR"

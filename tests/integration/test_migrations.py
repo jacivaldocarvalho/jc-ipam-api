@@ -51,15 +51,15 @@ def test_ipv4_ipv6_and_lowercase_enum_defaults():
                 "address": "2001:db8:1::1/128",
             },
         )
-        assert connection.execute(
-            text("SELECT status FROM subnets")
-        ).scalars().all() == [
+        assert sorted(
+            connection.execute(text("SELECT status FROM subnets")).scalars()
+        ) == [
             "active",
             "active",
         ]
-        assert connection.execute(
-            text("SELECT status FROM ip_addresses")
-        ).scalars().all() == [
+        assert sorted(
+            connection.execute(text("SELECT status FROM ip_addresses")).scalars()
+        ) == [
             "allocated",
             "reserved",
         ]

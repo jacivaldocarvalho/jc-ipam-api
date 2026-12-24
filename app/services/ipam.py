@@ -37,7 +37,9 @@ class SubnetService(_Service):
     def create(self, data: SubnetCreate) -> Subnet:
         overlaps = self.repository.find_overlapping(data.cidr)
         if overlaps:
-            raise ConflictError("Subnet CIDR overlaps an existing subnet")
+            raise ConflictError(
+                "Subnet CIDR overlaps an existing subnet", code="SUBNET_CIDR_OVERLAP"
+            )
         subnet = Subnet(**data.model_dump())
         try:
             result = self.repository.create(subnet)
@@ -47,9 +49,14 @@ class SubnetService(_Service):
             self.session.rollback()
             constraint = self._constraint(exc)
             if constraint == "uq_subnets_cidr":
-                raise ConflictError("Subnet CIDR already exists") from exc
+                raise ConflictError(
+                    "Subnet CIDR already exists", code="SUBNET_CIDR_CONFLICT"
+                ) from exc
             if constraint == "ex_subnets_cidr_no_overlap":
-                raise ConflictError("Subnet CIDR overlaps an existing subnet") from exc
+                raise ConflictError(
+                    "Subnet CIDR overlaps an existing subnet",
+                    code="SUBNET_CIDR_OVERLAP",
+                ) from exc
             raise
         except SQLAlchemyError:  # pragma: no cover
             self.session.rollback()
@@ -58,7 +65,7 @@ class SubnetService(_Service):
     def get_by_id(self, subnet_id: UUID, *, lock: bool = False) -> Subnet:
         subnet = self.repository.get_by_id(subnet_id, lock=lock)
         if subnet is None:
-            raise NotFoundError("Subnet not found")
+            raise NotFoundError("Subnet not found", code="SUBNET_NOT_FOUND")
         return subnet
 
     def list(
@@ -85,7 +92,9 @@ class SubnetService(_Service):
         allocated, reserved = self.repository.utilization_counts(subnet_id)
         available = usable - allocated - reserved
         if available < 0:
-            raise ValidationError("Subnet occupancy is inconsistent")
+            raise ValidationError(
+                "Subnet occupancy is inconsistent", code="SUBNET_OCCUPANCY_INVALID"
+            )
         percentage = (
             (Decimal(allocated + reserved) * Decimal(100) / Decimal(usable)).quantize(
                 Decimal("0.001"), rounding=ROUND_HALF_UP
@@ -106,7 +115,9 @@ class SubnetService(_Service):
     def update(self, subnet_id: UUID, data: SubnetUpdate) -> Subnet:
         changes = data.model_dump(exclude_unset=True)
         if not changes:
-            raise ValidationError("At least one field must be provided")
+            raise ValidationError(
+                "At least one field must be provided", code="UPDATE_FIELDS_REQUIRED"
+            )
         try:
             subnet = self.get_by_id(subnet_id, lock=True)
             if changes.get(
@@ -114,7 +125,10 @@ class SubnetService(_Service):
             ) is SubnetStatus.RESERVED and self.repository.count_ips(
                 subnet.id, IPAddressStatus.ALLOCATED
             ):
-                raise ValidationError("Subnet with allocated IPs cannot be reserved")
+                raise ValidationError(
+                    "Subnet with allocated IPs cannot be reserved",
+                    code="SUBNET_ALLOCATION_CONFLICT",
+                )
             result = self.repository.update(subnet, changes)
             self.session.commit()
             return result
@@ -129,7 +143,9 @@ class SubnetService(_Service):
         try:
             subnet = self.get_by_id(subnet_id, lock=True)
             if self.repository.count_ips(subnet.id):
-                raise ConflictError("Subnet must be empty before deletion")
+                raise ConflictError(
+                    "Subnet must be empty before deletion", code="SUBNET_NOT_EMPTY"
+                )
             self.repository.delete(subnet)
             self.session.commit()
         except (ConflictError, NotFoundError):
@@ -150,15 +166,27 @@ class IPAddressService(_Service):
         try:
             subnet = self.subnets.get_by_id(data.subnet_id, lock=True)
             if subnet is None:
-                raise NotFoundError("Subnet not found")
+                raise NotFoundError("Subnet not found", code="SUBNET_NOT_FOUND")
             if subnet.status is SubnetStatus.DEPRECATED:
-                raise ValidationError("Deprecated subnet does not accept new IPs")
+                raise ValidationError(
+                    "Deprecated subnet does not accept new IPs",
+                    code="SUBNET_DEPRECATED",
+                )
             if (
                 subnet.status is SubnetStatus.RESERVED
                 and data.status is not IPAddressStatus.RESERVED
             ):
-                raise ValidationError("Reserved subnet accepts only reserved IPs")
-            validate_usable_ip(data.address, ip_network(str(subnet.cidr)))
+                raise ValidationError(
+                    "Reserved subnet accepts only reserved IPs",
+                    code="SUBNET_RESERVED_POLICY",
+                )
+            try:
+                validate_usable_ip(data.address, ip_network(str(subnet.cidr)))
+            except ValueError as exc:  # pragma: no cover
+                raise ValidationError(
+                    "IP address is not usable in the subnet",
+                    code="IP_ADDRESS_INVALID",
+                ) from exc
             address = self.repository.create(IPAddress(**data.model_dump()))
             self.session.commit()
             return address
@@ -169,7 +197,9 @@ class IPAddressService(_Service):
             self.session.rollback()
             constraint = self._constraint(exc)
             if constraint == "uq_ip_addresses_address":
-                raise ConflictError("IP address already exists") from exc
+                raise ConflictError(
+                    "IP address already exists", code="IP_ADDRESS_CONFLICT"
+                ) from exc
             raise
         except SQLAlchemyError:  # pragma: no cover
             self.session.rollback()
@@ -178,7 +208,7 @@ class IPAddressService(_Service):
     def get_by_id(self, address_id: UUID) -> IPAddress:
         address = self.repository.get_by_id(address_id)
         if address is None:
-            raise NotFoundError("IP address not found")
+            raise NotFoundError("IP address not found", code="IP_ADDRESS_NOT_FOUND")
         return address
 
     def list(
@@ -196,13 +226,18 @@ class IPAddressService(_Service):
     def update(self, address_id: UUID, data: IPAddressUpdate) -> IPAddress:
         changes = data.model_dump(exclude_unset=True)
         if not changes:
-            raise ValidationError("At least one field must be provided")
+            raise ValidationError(
+                "At least one field must be provided", code="UPDATE_FIELDS_REQUIRED"
+            )
         try:
             address = self.get_by_id(address_id)
             if changes.get("status") is IPAddressStatus.ALLOCATED:
                 subnet = self.subnets.get_by_id(address.subnet_id, lock=True)
                 if subnet is None or subnet.status is not SubnetStatus.ACTIVE:
-                    raise ValidationError("Only active subnets allow allocation")
+                    raise ValidationError(
+                        "Only active subnets allow allocation",
+                        code="SUBNET_ALLOCATION_INVALID",
+                    )
             result = self.repository.update(address, changes)
             self.session.commit()
             return result

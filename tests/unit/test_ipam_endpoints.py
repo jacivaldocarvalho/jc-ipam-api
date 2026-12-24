@@ -76,4 +76,11 @@ def test_domain_exception_handlers(error, code, detail):
 
     response = TestClient(application).get("/")
     assert response.status_code == code
-    assert response.json() == {"detail": detail}
+    expected_code = {
+        404: "RESOURCE_NOT_FOUND",
+        409: "RESOURCE_CONFLICT",
+        422: "IPAM_VALIDATION_ERROR",
+    }[code]
+    assert response.json() == {
+        "error": {"code": expected_code, "message": detail, "details": []}
+    }

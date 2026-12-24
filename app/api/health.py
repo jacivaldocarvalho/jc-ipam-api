@@ -3,6 +3,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.session import engine
+from app.schemas.error import ErrorResponse
 
 router = APIRouter(tags=["Health"])
 
@@ -16,7 +17,7 @@ def health_check() -> dict[str, str]:
     "/ready",
     responses={
         200: {"description": "Application and database are ready"},
-        503: {"description": "Database is unavailable"},
+        503: {"description": "Database is unavailable", "model": ErrorResponse},
     },
 )
 def readiness_check() -> dict[str, str]:

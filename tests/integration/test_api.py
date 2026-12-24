@@ -10,6 +10,9 @@ def test_health() -> None:
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "SAMEORIGIN"
+    assert response.headers["referrer-policy"] == "no-referrer"
 
 
 def test_swagger_docs() -> None:
@@ -46,12 +49,20 @@ def test_not_found() -> None:
     response = client.get("/nonexistent")
 
     assert response.status_code == 404
-    assert response.json() == {"detail": "Not Found"}
+    assert response.json() == {
+        "error": {"code": "NOT_FOUND", "message": "Not Found", "details": []}
+    }
 
 
 def test_method_not_allowed() -> None:
     response = client.post("/health")
 
     assert response.status_code == 405
-    assert response.json() == {"detail": "Method Not Allowed"}
+    assert response.json() == {
+        "error": {
+            "code": "METHOD_NOT_ALLOWED",
+            "message": "Method Not Allowed",
+            "details": [],
+        }
+    }
     assert "GET" in response.headers["allow"]

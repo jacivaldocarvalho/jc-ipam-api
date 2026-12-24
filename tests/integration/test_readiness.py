@@ -35,7 +35,13 @@ def test_readiness_database_failure_is_sanitized(client, monkeypatch):
     response = client.get("/ready")
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "Database unavailable"}
+    assert response.json() == {
+        "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Database unavailable",
+            "details": [],
+        }
+    }
     assert "private connection detail" not in response.text
 
 
