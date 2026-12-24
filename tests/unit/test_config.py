@@ -64,3 +64,14 @@ def test_password_is_masked() -> None:
 
     assert "test_secret" not in repr(settings)
     assert "test_secret" not in str(settings.database_url)
+
+
+def test_database_password_with_special_characters() -> None:
+    password = "test@password:/#"
+
+    settings = Settings(
+        _env_file=None,
+        postgres_password=password,
+    )
+
+    assert settings.database_url.password == password

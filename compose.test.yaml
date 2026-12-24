@@ -1,0 +1,19 @@
+services:
+  postgres-test:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: jc_ipam_test
+      POSTGRES_USER: jc_ipam_test
+      POSTGRES_PASSWORD: jc_ipam_test
+    ports:
+      - "127.0.0.1:5434:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U jc_ipam_test -d jc_ipam_test
+      interval: 2s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
