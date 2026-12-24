@@ -40,7 +40,12 @@ class Subnet(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     location: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[SubnetStatus] = mapped_column(
-        Enum(SubnetStatus, name="subnet_status", native_enum=True),
+        Enum(
+            SubnetStatus,
+            name="subnet_status",
+            native_enum=True,
+            values_callable=lambda enum: [member.value for member in enum],
+        ),
         nullable=False,
         default=SubnetStatus.ACTIVE,
         server_default=text("'active'"),

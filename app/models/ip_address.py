@@ -52,7 +52,12 @@ class IPAddress(Base):
     hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[IPAddressStatus] = mapped_column(
-        Enum(IPAddressStatus, name="ip_address_status", native_enum=True),
+        Enum(
+            IPAddressStatus,
+            name="ip_address_status",
+            native_enum=True,
+            values_callable=lambda enum: [member.value for member in enum],
+        ),
         nullable=False,
         default=IPAddressStatus.ALLOCATED,
         server_default=text("'allocated'"),
