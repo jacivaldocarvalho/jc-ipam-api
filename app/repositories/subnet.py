@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from uuid import UUID
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import IPAddress, IPAddressStatus, Subnet, SubnetStatus
@@ -90,14 +90,11 @@ class SubnetRepository:
 
     def utilization_counts(self, subnet_id: UUID) -> tuple[int, int]:
         statement = select(
-            func.count(IPAddress.id),
-            func.coalesce(
-                func.sum(
-                    case(
-                        (IPAddress.status == IPAddressStatus.RESERVED.value, 1), else_=0
-                    )
-                ),
-                0,
+            func.count(IPAddress.id).filter(
+                IPAddress.status == IPAddressStatus.ALLOCATED.value
+            ),
+            func.count(IPAddress.id).filter(
+                IPAddress.status == IPAddressStatus.RESERVED.value
             ),
         ).where(IPAddress.subnet_id == subnet_id)
         allocated, reserved = self.session.execute(statement).one()

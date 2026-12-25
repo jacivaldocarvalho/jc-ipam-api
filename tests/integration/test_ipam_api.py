@@ -112,6 +112,104 @@ def test_utilization_delete_and_restrictive_delete(client):
 
 
 @pytest.mark.parametrize(
+    ("cidr", "addresses", "expected"),
+    [
+        (
+            "198.51.100.0/29",
+            [],
+            {
+                "total": "8",
+                "usable": "6",
+                "allocated": "0",
+                "reserved": "0",
+                "available": "6",
+                "percentage": 0.0,
+            },
+        ),
+        (
+            "198.51.100.0/29",
+            [("198.51.100.1", "allocated"), ("198.51.100.2", "allocated")],
+            {
+                "total": "8",
+                "usable": "6",
+                "allocated": "2",
+                "reserved": "0",
+                "available": "4",
+                "percentage": 33.333,
+            },
+        ),
+        (
+            "198.51.100.0/29",
+            [("198.51.100.1", "reserved"), ("198.51.100.2", "reserved")],
+            {
+                "total": "8",
+                "usable": "6",
+                "allocated": "0",
+                "reserved": "2",
+                "available": "4",
+                "percentage": 33.333,
+            },
+        ),
+        (
+            "198.51.100.0/29",
+            [
+                ("198.51.100.1", "allocated"),
+                ("198.51.100.2", "reserved"),
+                ("198.51.100.3", "allocated"),
+            ],
+            {
+                "total": "8",
+                "usable": "6",
+                "allocated": "2",
+                "reserved": "1",
+                "available": "3",
+                "percentage": 50.0,
+            },
+        ),
+        (
+            "198.51.100.0/30",
+            [("198.51.100.1", "allocated"), ("198.51.100.2", "reserved")],
+            {
+                "total": "4",
+                "usable": "2",
+                "allocated": "1",
+                "reserved": "1",
+                "available": "0",
+                "percentage": 100.0,
+            },
+        ),
+        (
+            "2001:db8:100::/64",
+            [("2001:db8:100::1", "allocated"), ("2001:db8:100::2", "reserved")],
+            {
+                "total": "18446744073709551616",
+                "usable": "18446744073709551616",
+                "allocated": "1",
+                "reserved": "1",
+                "available": "18446744073709551614",
+                "percentage": 0.0,
+            },
+        ),
+    ],
+)
+def test_http_utilization_counts_are_independent(client, cidr, addresses, expected):
+    created = subnet(client, cidr=cidr)
+    for address, status in addresses:
+        ip(client, created["id"], address, status)
+
+    response = client.get(f"{TEST_PREFIX}/subnets/{created['id']}/utilization")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["total_addresses"] == expected["total"]
+    assert body["usable_addresses"] == expected["usable"]
+    assert body["allocated_addresses"] == expected["allocated"]
+    assert body["reserved_addresses"] == expected["reserved"]
+    assert body["available_addresses"] == expected["available"]
+    assert body["utilization_percentage"] == expected["percentage"]
+
+
+@pytest.mark.parametrize(
     ("method", "path", "payload", "expected"),
     [
         ("get", "/subnets/00000000-0000-0000-0000-000000000001", None, 404),
