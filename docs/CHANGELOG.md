@@ -2,9 +2,11 @@
 
 All notable implemented changes to JC IPAM API are consolidated below.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version terminology follows [Semantic Versioning](https://semver.org/). This file intentionally contains no release date or released-version claim; the current implementation is recorded under `Unreleased`.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version terminology follows [Semantic Versioning](https://semver.org/). `Unreleased` is intentionally empty; the current implementation is consolidated under the planned, not-yet-published `0.1.0` version below.
 
 ## [Unreleased]
+
+## [0.1.0] - 2026-12-24 (planned; not published)
 
 ### Added
 
@@ -32,6 +34,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Added Makefile workflows for setup, lifecycle, migrations, health/readiness, API CRUD checks, utilization, backups, isolated tests, quality checks, and cleanup.
 - Added bounded retries, input checks, non-overwriting backup handling, test database identity validation, and preservation of the main database volume during normal teardown.
 
+### Fixed
+
+- Fixed double-counting of reserved addresses in utilization accounting.
+- Fixed PostgreSQL `COUNT(...) FILTER (WHERE ...)` aggregation behavior for utilization counters.
+- Fixed six HTTP regressions in PostgreSQL-backed API behavior, covering subnet and IP-address flows, validation, conflict handling, and readiness responses.
+
 ### Security
 
 - Added non-root application-container execution with UID/GID 10001.
@@ -48,6 +56,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Added the enforced baseline of 120 passing tests with no skips through the Makefile contract.
 - Added enforcement of 100% statement coverage and 100% branch coverage.
 - Added CI checks for linting, formatting, dependency consistency, migration drift, HTTP smoke behavior, and container runtime controls.
+- Local evidence for this planned release: 126 tests passed, including 89 unit tests and 37 integration tests, with zero skips.
+- Local coverage evidence: 635/635 statements and 86/86 branches covered.
+- CI validation remains pending and is not represented as local evidence.
 
 ### Infrastructure
 
